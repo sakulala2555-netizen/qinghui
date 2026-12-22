@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>輕繪</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2306b6d4'/%3E%3Cstop offset='1' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M9 22c4-1 6-9 14-12' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="tb-group">
+    <button class="tb-btn tb-logo" id="btn-home" data-tip="我的設計"></button>
+    <button class="tb-btn" id="btn-file"></button>
+    <button class="tb-btn" id="btn-resize"></button>
+    <span class="tb-sep"></span>
+    <button class="tb-btn icon" id="btn-undo" data-tip="復原 (Ctrl+Z)"></button>
+    <button class="tb-btn icon" id="btn-redo" data-tip="重做 (Ctrl+Y)"></button>
+    <span id="save-state"></span>
+  </div>
+  <div class="tb-group grow"><input id="doc-name" spellcheck="false" data-tip="設計名稱"></div>
+  <div class="tb-group"><span id="doc-size"></span><button class="tb-btn primary" id="btn-export"></button></div>
+</header>
+<div id="main">
+  <nav id="rail">
+    <button data-panel="elements"><span>元素</span></button>
+    <button data-panel="text"><span>文字</span></button>
+    <button data-panel="uploads"><span>上傳</span></button>
+    <button data-panel="background"><span>背景</span></button>
+    <button data-panel="layers"><span>圖層</span></button>
+  </nav>
+  <aside id="panel"><div id="panel-inner"></div><button id="panel-close" data-tip="收合"></button></aside>
+  <section id="stage">
+    <div id="ctxbar"></div>
+    <div id="viewport"><canvas id="cv"></canvas><div id="hint"></div></div>
+    <footer id="bottombar"></footer>
+  </section>
+</div>
+<div id="pop-root"></div>
+<div id="menu-root"></div>
+<div id="modal-root"></div>
+<div id="toast"></div>
+<div id="tooltip"></div>
+<input type="file" id="file-img" accept="image/*" multiple hidden>
+<input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2" multiple hidden>
+<input type="file" id="file-proj" accept=".json,application/json" hidden>
+<script src="js/util.js"></script>
+<script src="js/model.js"></script>
+<script src="js/render.js"></script>
+<script src="js/interact.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/export.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
