@@ -56,10 +56,10 @@ const IDB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('qinghui', 1);
+      const r = indexedDB.open('qinghui', 2);
       r.onupgradeneeded = () => {
         const db = r.result;
-        const stores = { designs: 'id', designData: 'id', uploads: 'id', fonts: 'id', kv: 'k' };
+        const stores = { designs: 'id', designData: 'id', uploads: 'id', fonts: 'id', kv: 'k', versions: 'id', library: 'id' };
         for (const s in stores) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: stores[s] });
       };
       r.onsuccess = () => { this.db = r.result; res(); };

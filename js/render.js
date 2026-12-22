@@ -1,11 +1,13 @@
 'use strict';
-/* ---------- 繪製：元素、頁面、選取框 ---------- */
+/* ---------- 繪製：元素、頁面、尺規、參考線、選取框 ---------- */
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 let VW = 0, VH = 0, DPR = 1, needsRender = false;
-const ACCENT = '#8b5cf6';
+const ACCENT = '#3d6bf5';
 const GUIDE = '#ff3d9a';
+const USER_GUIDE = '#12b5a6';
+const RULER = 20;
 
 function requestRender() {
   if (needsRender) return;
@@ -15,7 +17,7 @@ function requestRender() {
 function resizeCanvas() {
   const r = $('#viewport').getBoundingClientRect();
   DPR = window.devicePixelRatio || 1;
-  if (VW && VH && S.doc) { S.panX += (r.width - VW) / 2; S.panY += (r.height - VH) / 2; }   // 保持畫面中心不動
+  if (VW && VH && S.doc) { S.panX += (r.width - VW) / 2; S.panY += (r.height - VH) / 2; }
   VW = r.width; VH = r.height;
   cv.width = Math.max(1, Math.round(VW * DPR));
   cv.height = Math.max(1, Math.round(VH * DPR));
@@ -23,222 +25,172 @@ function resizeCanvas() {
   requestRender();
 }
 
-/* ---------- 文字排版 ---------- */
-const mctx = document.createElement('canvas').getContext('2d');
-const layoutCache = new Map();
-const FALLBACK_FONTS = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", sans-serif';
-const cssFont = (e, size = e.fontSize) => `${e.italic ? 'italic ' : ''}${e.fontWeight || 400} ${size}px "${e.fontFamily}", ${FALLBACK_FONTS}`;
-const lsPx = e => (e.letterSpacing || 0) / 1000 * e.fontSize;
-const CJK_RE = /[ᄀ-ᇿ⺀-⿿　-〿぀-ヿ㄀-ㇿ㈀-鿿ꥠ-꥿가-퟿豈-﫿︰-﹏＀-￯]|[\ud840-\ud87f][\udc00-\udfff]|\p{Extended_Pictographic}/u;
-const NO_START = '，。、！？；：」』）》〉】,.!?;:)]}…～%';
-const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-const graphemes = s => segmenter ? Array.from(segmenter.segment(s), x => x.segment) : Array.from(s);
-
-function tokenize(s) {
-  const out = []; let w = '';
-  for (const ch of graphemes(s)) {
-    if (ch === ' ' || ch === '\t') { w += ch; continue; }
-    if (w && /\s$/.test(w)) { out.push(w); w = ''; }
-    if (CJK_RE.test(ch)) { if (w) out.push(w); w = ''; out.push(ch); }
-    else w += ch;
-  }
-  if (w) out.push(w);
-  return out;
-}
-
-function layoutText(e) {
-  const key = [e.text, e.fontFamily, e.fontSize, e.fontWeight, e.italic, round(e.w, 2), e.letterSpacing, e.lineHeight].join('|');
-  const c = layoutCache.get(e.id);
-  if (c && c.key === key) return c;
-  mctx.font = cssFont(e);
-  mctx.letterSpacing = lsPx(e) + 'px';
-  const maxW = e.w + 0.5;
-  const fits = s => mctx.measureText(s.trimEnd()).width <= maxW;
-  const lines = [];
-  for (const para of String(e.text).split('\n')) {
-    const toks = tokenize(para);
-    if (!toks.length) { lines.push(''); continue; }
-    let line = '';
-    for (const tk of toks) {
-      let fresh = false;
-      if (!line) { line = tk; fresh = true; }
-      else if (fits(line + tk) || NO_START.includes(tk)) line += tk;
-      else { lines.push(line.trimEnd()); line = tk.trimStart(); fresh = true; }
-      if (fresh && !fits(line)) {         // 單一字太長：強制斷字
-        const gs = graphemes(line); let part = '';
-        for (const g of gs) {
-          if (part && !fits(part + g)) { lines.push(part); part = g; } else part += g;
-        }
-        line = part;
-      }
-    }
-    lines.push(line.trimEnd());
-  }
-  const lh = e.fontSize * e.lineHeight;
-  const widths = lines.map(l => mctx.measureText(l).width);
-  const res = { key, lines, widths, lh, height: Math.max(1, lines.length) * lh };
-  layoutCache.set(e.id, res);
-  return res;
-}
-function fitText(e) { if (e.type === 'text') e.h = layoutText(e).height; }
-
-/* ---------- 形狀路徑 ---------- */
-const POLYS = {
-  triangle: [[0, -.5], [.5, .5], [-.5, .5]],
-  diamond: [[0, -.5], [.5, 0], [0, .5], [-.5, 0]],
-  hexagon: [[-.25, -.5], [.25, -.5], [.5, 0], [.25, .5], [-.25, .5], [-.5, 0]],
-  pentagon: [[0, -.5], [.5, -.12], [.31, .5], [-.31, .5], [-.5, -.12]],
-  arrow: [[-.5, -.18], [.08, -.18], [.08, -.5], [.5, 0], [.08, .5], [.08, .18], [-.5, .18]],
-  star: (() => { const p = []; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .2 : .5; p.push([Math.cos(a) * r, Math.sin(a) * r + .05]); } return p; })(),
+/* ---------- 安全區（可在介面修改，存在 localStorage） ---------- */
+const DEFAULT_SAFE_ZONES = {
+  shopee: { n: '蝦皮主圖', rects: [{ x: 0, y: .86, w: 1, h: .14, label: '活動框／價格標籤' }, { x: 0, y: 0, w: .2, h: .14, label: '商城標章' }] },
+  momo: { n: 'momo 主圖', rects: [{ x: 0, y: 0, w: .22, h: .16, label: '標籤區' }, { x: 0, y: .88, w: 1, h: .12, label: '活動框' }] },
+  coupang: { n: '酷澎主圖', rects: [{ x: 0, y: 0, w: .22, h: .14, label: '標章' }, { x: .7, y: .86, w: .3, h: .14, label: '火箭配送標示' }] },
+  igstory: { n: 'IG 限時動態', rects: [{ x: 0, y: 0, w: 1, h: .13, label: '帳號列' }, { x: 0, y: .82, w: 1, h: .18, label: '回覆列' }] },
+  reels: { n: 'Reels / 短影音', rects: [{ x: 0, y: .7, w: 1, h: .3, label: '說明文字' }, { x: .84, y: .4, w: .16, h: .3, label: '按鈕' }] },
+  youtube: { n: 'YouTube 縮圖', rects: [{ x: .78, y: .84, w: .2, h: .12, label: '影片長度' }] },
 };
-function shapePath(c, kind, w, h, r = 0, inset = 0) {
-  const W = Math.max(0.1, w - 2 * inset), H = Math.max(0.1, h - 2 * inset);
-  c.beginPath();
-  if (kind === 'rect' || kind === 'roundrect') {
-    c.roundRect(-W / 2, -H / 2, W, H, clamp(r, 0, Math.min(W, H) / 2));
-  } else if (kind === 'ellipse') {
-    c.ellipse(0, 0, W / 2, H / 2, 0, 0, Math.PI * 2);
-  } else if (kind === 'heart') {
-    const P = (x, y) => [x * W, y * H];
-    c.moveTo(...P(0, .5));
-    c.bezierCurveTo(...P(-.7, .06), ...P(-.62, -.72), ...P(0, -.3));
-    c.bezierCurveTo(...P(.62, -.72), ...P(.7, .06), ...P(0, .5));
-  } else {
-    const pts = POLYS[kind] || POLYS.triangle;
-    pts.forEach(([x, y], i) => i ? c.lineTo(x * W, y * H) : c.moveTo(x * W, y * H));
-  }
-  c.closePath();
+function safeZones() {
+  try { return Object.assign({}, DEFAULT_SAFE_ZONES, JSON.parse(localStorage.getItem('qh-safezones') || '{}')); } catch (e) { return DEFAULT_SAFE_ZONES; }
 }
-function dashFor(style, sw) {
-  if (style === 'dashed') return [sw * 3, sw * 2];
-  if (style === 'dotted') return [0.01, sw * 2];
-  return [];
-}
-function imgFilter(e, scale) {
-  const a = e.adj || {}; const f = [];
-  if (a.brightness != null && a.brightness !== 100) f.push(`brightness(${a.brightness}%)`);
-  if (a.contrast != null && a.contrast !== 100) f.push(`contrast(${a.contrast}%)`);
-  if (a.saturate != null && a.saturate !== 100) f.push(`saturate(${a.saturate}%)`);
-  if (a.grayscale) f.push(`grayscale(${a.grayscale}%)`);
-  if (a.sepia) f.push(`sepia(${a.sepia}%)`);
-  if (a.hue) f.push(`hue-rotate(${a.hue}deg)`);
-  if (a.blur) f.push(`blur(${a.blur * scale}px)`);
-  return f.length ? f.join(' ') : 'none';
-}
-function applyShadow(c, e, scale) {
-  if (!e.shadow) return;
-  c.shadowColor = e.shadow.color; c.shadowBlur = e.shadow.blur * scale;
-  c.shadowOffsetX = e.shadow.x * scale; c.shadowOffsetY = e.shadow.y * scale;
-}
-const noShadow = c => { c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetX = 0; c.shadowOffsetY = 0; };
 
 /* ---------- 單一元素 ---------- */
+function applyFlip(c, e) { if (e.flipX || e.flipY) c.scale(e.flipX ? -1 : 1, e.flipY ? -1 : 1); }
 function drawEl(c, e, scale, opts = {}) {
   if (e.hidden || opts.skipId === e.id) return;
-  const w = e.w, hh = e.h;
   c.save();
-  c.translate(e.x + w / 2, e.y + hh / 2);
-  if (e.rot) c.rotate(e.rot * D2R);
   c.globalAlpha *= e.opacity == null ? 1 : e.opacity;
-  applyShadow(c, e, scale);
-
-  if (e.type === 'shape') {
-    const sw = e.strokeWidth || 0;
-    const r = e.kind === 'roundrect' && !e.radius ? Math.min(w, hh) * 0.18 : (e.radius || 0);
-    shapePath(c, e.kind, w, hh, r, 0);
-    if (e.fill) { c.fillStyle = e.fill; c.fill(); noShadow(c); }
-    if (sw > 0 && e.stroke) {
-      shapePath(c, e.kind, w, hh, Math.max(0, r - sw / 2), (e.kind === 'rect' || e.kind === 'roundrect' || e.kind === 'ellipse') ? sw / 2 : 0);
-      c.strokeStyle = e.stroke; c.lineWidth = sw; c.lineJoin = 'round';
-      c.setLineDash(dashFor(e.dash, sw)); c.lineCap = e.dash === 'dotted' ? 'round' : 'butt';
-      c.stroke();
-    }
-  } else if (e.type === 'line') {
-    const sw = e.strokeWidth || 1, head = sw * 3.2;
-    const x1 = -w / 2 + (e.arrowStart ? head * 0.8 : 0), x2 = w / 2 - (e.arrowEnd ? head * 0.8 : 0);
-    c.strokeStyle = e.stroke; c.fillStyle = e.stroke; c.lineWidth = sw;
-    c.lineCap = e.dash === 'solid' || !e.dash ? 'round' : (e.dash === 'dotted' ? 'round' : 'butt');
-    c.setLineDash(dashFor(e.dash, sw));
-    c.beginPath(); c.moveTo(x1, 0); c.lineTo(x2, 0); c.stroke();
-    c.setLineDash([]);
-    const arrow = dir => {
-      const tip = dir * w / 2;
-      c.beginPath(); c.moveTo(tip, 0); c.lineTo(tip - dir * head, -head * 0.62); c.lineTo(tip - dir * head, head * 0.62); c.closePath(); c.fill();
-    };
-    if (e.arrowEnd) arrow(1);
-    if (e.arrowStart) arrow(-1);
-  } else if (e.type === 'image') {
-    const img = ensureImage(e.asset);
-    const ready = img && img.complete && img.naturalWidth;
-    if (e.radius > 0) {
-      shapePath(c, 'rect', w, hh, e.radius);
-      if (e.shadow) { c.fillStyle = '#fff'; c.fill(); noShadow(c); }
-      c.clip();
-    }
-    if (ready) {
-      const iw = img.naturalWidth, ih = img.naturalHeight, cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
-      const f = imgFilter(e, scale);
-      if (f !== 'none') c.filter = f;
-      if (e.flipX || e.flipY) c.scale(e.flipX ? -1 : 1, e.flipY ? -1 : 1);
-      c.drawImage(img, cr.x * iw, cr.y * ih, cr.w * iw, cr.h * ih, -w / 2, -hh / 2, w, hh);
-      c.filter = 'none';
-    } else {
-      c.fillStyle = '#d9dbe3'; c.fillRect(-w / 2, -hh / 2, w, hh);
-    }
-  } else if (e.type === 'text') {
-    const L = layoutText(e);
-    c.font = cssFont(e);
-    c.letterSpacing = lsPx(e) + 'px';
-    c.textBaseline = 'middle'; c.textAlign = 'left';
-    const top = -hh / 2;
-    L.lines.forEach((ln, i) => {
-      const y = top + i * L.lh + L.lh / 2, lw = L.widths[i];
-      const x = e.align === 'center' ? -lw / 2 : e.align === 'right' ? w / 2 - lw : -w / 2;
-      if (e.strokeW > 0) {
-        c.lineJoin = 'round'; c.miterLimit = 2;
-        c.strokeStyle = e.strokeColor; c.lineWidth = e.strokeW * 2;
-        c.strokeText(ln, x, y);
-        noShadow(c);
+  if (e.type === 'line') {
+    if (e.shadow) shadowOnly(c, () => drawLine(c, e), e.shadow.color, e.shadow.blur, e.shadow.x, e.shadow.y);
+    drawLine(c, e);
+    c.restore(); return;
+  }
+  c.translate(e.x + e.w / 2, e.y + e.h / 2);
+  if (e.rot) c.rotate(e.rot * D2R);
+  if (e.type === 'image') drawImageEl(c, e, scale, opts);
+  else if (e.type === 'text') drawTextEl(c, e, scale);
+  else {
+    const body = () => drawBody(c, e, scale, opts);
+    if (e.shadow) shadowOnly(c, body, e.shadow.color, e.shadow.blur, e.shadow.x, e.shadow.y);
+    body();
+  }
+  c.restore();
+}
+function drawBody(c, e, scale, opts) {
+  switch (e.type) {
+    case 'shape': {
+      c.save(); applyFlip(c, e);
+      elShapePath(c, e, 0);
+      if (e.fill) { c.fillStyle = makePaint(c, e.fill, -e.w / 2, -e.h / 2, e.w, e.h); c.fill(e.kind === 'ring' || e.kind === 'arc' ? 'evenodd' : 'nonzero'); }
+      const sw = e.strokeWidth || 0;
+      if (sw > 0 && e.stroke) {
+        const inner = ['rect', 'roundrect', 'ellipse'].includes(e.kind);
+        elShapePath(c, e, inner ? sw / 2 : 0);
+        c.strokeStyle = paintCssSimple(e.stroke); c.lineWidth = sw; c.lineJoin = 'round';
+        c.setLineDash(dashFor(e.dash, sw)); c.lineCap = e.dash === 'dotted' ? 'round' : 'butt';
+        c.stroke(); c.setLineDash([]);
       }
-      c.fillStyle = e.color;
-      c.fillText(ln, x, y);
-      if (e.underline && lw > 0) c.fillRect(x, y + e.fontSize * 0.5, lw, Math.max(1, e.fontSize * 0.06));
-    });
+      c.restore();
+      if (e.label && specText(e.label) && opts.skipLabel !== e.id) drawTextSpec(c, e.label, shapeTextBox(e), scale);
+      break;
+    }
+    case 'table': drawTable(c, e, scale); break;
+    case 'grid': c.save(); applyFlip(c, e); drawGrid(c, e); c.restore(); break;
+    case 'draw': c.save(); applyFlip(c, e); drawDraw(c, e); c.restore(); break;
+    case 'svg': c.save(); applyFlip(c, e); drawSvgEl(c, e); c.restore(); break;
+    case 'qr': drawQr(c, e); break;
+    case 'barcode': drawBarcode(c, e); break;
+  }
+}
+
+/* ---------- 圖片 ---------- */
+const maskPathCache = new Map();
+function imageClip(c, e) {
+  const m = e.mask;
+  if (m && typeof m === 'object' && m.d) {
+    let p = maskPathCache.get(m.d);
+    if (!p) { p = new Path2D(m.d); maskPathCache.set(m.d, p); }
+    const vb = m.vb || [0, 0, 100, 100];
+    const P = new Path2D();
+    P.addPath(p, new DOMMatrix().translate(-e.w / 2, -e.h / 2).scale(e.w / vb[2], e.h / vb[3]).translate(-vb[0], -vb[1]));
+    return P;
+  }
+  const P = new Path2D();
+  if (m && typeof m === 'string') shapePath(P, m, e.w, e.h, { r: m === 'roundrect' ? Math.min(e.w, e.h) * .18 : 0, points: 5, inner: .45, sides: 6 });
+  else P.roundRect(-e.w / 2, -e.h / 2, e.w, e.h, clamp(e.radius || 0, 0, Math.min(e.w, e.h) / 2));
+  return P;
+}
+function drawImageContent(c, e, src, img) {
+  const cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
+  const k = (src.width || src.naturalWidth) / img.naturalWidth;
+  const iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+  c.save();
+  applyFlip(c, e);
+  if (e.cropRot) {
+    const a = e.cropRot * D2R, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a));
+    const f = Math.max((e.w * ca + e.h * sa) / e.w, (e.w * sa + e.h * ca) / e.h);
+    c.rotate(a); c.scale(f, f);
+  }
+  c.drawImage(src, cr.x * iw, cr.y * ih, cr.w * iw, cr.h * ih, -e.w / 2, -e.h / 2, e.w, e.h);
+  c.restore();
+}
+function drawImageEl(c, e, scale, opts) {
+  const img = e.asset ? ensureImage(e.asset) : null;
+  const ready = img && img.complete && img.naturalWidth;
+  const src = ready ? imageSource(e, opts.quality) : null;
+  const clip = imageClip(c, e);
+  const silhouette = () => { c.save(); c.clip(clip); if (src) drawImageContent(c, e, src, img); else { c.fillStyle = '#000'; c.fill(clip); } c.restore(); };
+  const ef = e.effect, m = Math.min(e.w, e.h);
+  if (ef && src) {
+    const sz = (ef.size == null ? 50 : ef.size) / 100;
+    if (ef.type === 'drop') {
+      const a = (ef.angle == null ? 45 : ef.angle) * D2R, d = (ef.dist == null ? 30 : ef.dist) / 100 * m * .15;
+      shadowOnly(c, silhouette, withAlpha(ef.color || '#000000', ef.alpha == null ? .45 : ef.alpha), (ef.blur == null ? 30 : ef.blur) / 100 * m * .12, Math.cos(a) * d, Math.sin(a) * d);
+    } else if (ef.type === 'glow') {
+      const col = withAlpha(ef.color || '#ffffff', ef.alpha == null ? .9 : ef.alpha);
+      shadowOnly(c, silhouette, col, sz * m * .15 + 2, 0, 0);
+      shadowOnly(c, silhouette, col, sz * m * .05 + 1, 0, 0);
+    } else if (ef.type === 'outline') {
+      const t = sz * m * .05 + 1, col = ef.color || '#ffffff';
+      for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; shadowOnly(c, silhouette, col, 0, Math.cos(a) * t, Math.sin(a) * t); }
+    } else if (ef.type === 'curved') {
+      shadowOnly(c, () => { c.beginPath(); c.ellipse(0, e.h / 2 - e.h * .02, e.w * .46, e.h * .035 * (sz * 2 + .2), 0, 0, Math.PI * 2); c.fillStyle = '#000'; c.fill(); }, 'rgba(0,0,0,.55)', m * .04, 0, e.h * .01);
+    } else if (ef.type === 'pagecurl') {
+      for (const sx of [-1, 1]) shadowOnly(c, () => { c.save(); c.translate(sx * e.w * .3, e.h / 2 - e.h * .03); c.rotate(sx * -0.06); c.beginPath(); c.ellipse(0, 0, e.w * .2, e.h * .03 * (sz * 2 + .2), 0, 0, Math.PI * 2); c.fillStyle = '#000'; c.fill(); c.restore(); }, 'rgba(0,0,0,.5)', m * .035, 0, e.h * .015);
+    }
+  }
+  c.save();
+  c.clip(clip);
+  if (src) drawImageContent(c, e, src, img);
+  else { c.fillStyle = '#e3e5eb'; c.fill(clip); placeholderIcon(c, { x: -e.w / 2, y: -e.h / 2, w: e.w, h: e.h }); }
+  if (e.border && e.border.width > 0) {
+    c.strokeStyle = paintCssSimple(e.border.color || '#000'); c.lineWidth = e.border.width * 2;
+    c.setLineDash(dashFor(e.border.dash, e.border.width)); c.stroke(clip); c.setLineDash([]);
   }
   c.restore();
 }
 
 function paintBg(c, bg, w, hh) {
-  if (bg && typeof bg === 'object' && bg.g) {
-    const a = (bg.a == null ? 135 : bg.a) * D2R;
-    const dx = Math.sin(a), dy = -Math.cos(a);
-    const len = (Math.abs(w * dx) + Math.abs(hh * dy)) / 2;
-    const g = c.createLinearGradient(w / 2 - dx * len, hh / 2 - dy * len, w / 2 + dx * len, hh / 2 + dy * len);
-    bg.g.forEach((col, i) => g.addColorStop(i / (bg.g.length - 1), col));
-    c.fillStyle = g;
-  } else c.fillStyle = bg || '#ffffff';
+  bg = normPaint(bg);
+  if (isPaintObj(bg) && bg.type === 'image') {
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, hh);
+    const img = ensureImage(bg.asset);
+    if (img && img.naturalWidth) { c.save(); c.globalAlpha *= bg.alpha == null ? 1 : bg.alpha; coverDraw(c, img, { x: 0, y: 0, w, h: hh }, bg.ox, bg.oy, bg.z); c.restore(); }
+    return;
+  }
+  c.fillStyle = makePaint(c, bg || '#ffffff', 0, 0, w, hh);
   c.fillRect(0, 0, w, hh);
 }
-function renderPage(c, page, scale, opts = {}) {
-  if (!opts.transparent) paintBg(c, page.bg, S.doc.w, S.doc.h);
+function renderPage(c, pi, scale, opts = {}) {
+  const page = S.doc.pages[pi];
+  if (!opts.transparent) paintBg(c, page.bg, page.w, page.h);
   for (const e of page.els) drawEl(c, e, scale, opts);
 }
 
 /* ---------- 主畫面 ---------- */
-const w2s = (x, y, pi = S.page) => ({ x: S.panX + x * S.zoom, y: S.panY + (y + pageY(pi)) * S.zoom });
+const w2s = (x, y, pi = S.page) => { const o = pageOrigin(pi); return { x: S.panX + (o.x + x) * S.zoom, y: S.panY + (o.y + y) * S.zoom }; };
+const UI_FONT = '"Segoe UI", "Microsoft JhengHei", sans-serif';
 
 function draw() {
-  if (!S.doc) return;
-  const c = ctx, z = S.zoom, W = S.doc.w, H = S.doc.h;
+  if (!S.doc || S.view === 'grid') return;
+  const c = ctx, z = S.zoom;
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   c.fillStyle = '#ebecf0'; c.fillRect(0, 0, VW, VH);
+  const multi = S.doc.pages.length > 1;
   S.doc.pages.forEach((pg, i) => {
-    const sx = S.panX, sy = S.panY + pageY(i) * z;
-    if (sy > VH + 40 || sy + H * z < -40) return;
-    c.font = '600 13px "Segoe UI", "Microsoft JhengHei", sans-serif';
-    c.textBaseline = 'bottom'; c.textAlign = 'left';
+    const o = pageOrigin(i), sx = S.panX + o.x * z, sy = S.panY + o.y * z, W = pg.w, H = pg.h;
+    if (sy > VH + 40 || sy + H * z < -40 || sx > VW + 40 || sx + W * z < -40) return;
+    // 標題
+    c.font = '600 13px ' + UI_FONT; c.textBaseline = 'bottom'; c.textAlign = 'left';
     c.fillStyle = i === S.page ? '#2f2f3b' : '#8a8c99';
-    c.fillText(`第 ${i + 1} 頁${S.doc.pages.length > 1 && i === S.page ? '  ·  目前頁面' : ''}`, sx, sy - 10);
+    let label = `第 ${i + 1} 頁${pg.title ? ' – ' + pg.title : ''}`;
+    if (pg.hidden) label += '  （已隱藏）';
+    if (pg.locked) label += '  🔒';
+    c.fillText(label, sx, sy - 10);
     c.save();
     c.shadowColor = 'rgba(30,30,60,.14)'; c.shadowBlur = 14; c.shadowOffsetY = 2;
     c.fillStyle = '#fff'; c.fillRect(sx, sy, W * z, H * z);
@@ -246,37 +198,124 @@ function draw() {
     c.save();
     c.beginPath(); c.rect(sx, sy, W * z, H * z); c.clip();
     c.translate(sx, sy); c.scale(z, z);
-    renderPage(c, pg, z * DPR, { skipId: S.editingText });
+    if (pg.hidden) c.globalAlpha = .45;
+    renderPage(c, i, z * DPR, { skipId: S.editingText && !S.editingSub ? S.editingText : null, skipLabel: S.editingSub === 'label' ? S.editingText : null });
     c.restore();
-    if (i === S.page && S.doc.pages.length > 1) {
-      c.strokeStyle = 'rgba(139,92,246,.35)'; c.lineWidth = 2;
+    if (i === S.page && multi) {
+      c.strokeStyle = 'rgba(61,107,245,.35)'; c.lineWidth = 2;
       c.strokeRect(sx - 1, sy - 1, W * z + 2, H * z + 2);
     }
+    if (i === S.page) drawPageAids(i);
   });
   drawOverlay();
+  if (S.rulers) drawRulers();
   if (S.editingText) positionEditor();
+  positionFloatbar();
 }
 
-function strokePoly(pts, color, lw, dash) {
+/** 邊界、出血、安全區、使用者參考線 */
+function drawPageAids(pi) {
+  const c = ctx, pg = S.doc.pages[pi], z = S.zoom, o = w2s(0, 0, pi), W = pg.w * z, H = pg.h * z;
+  c.save();
+  if (S.showMargins) {
+    const m = Math.round(Math.min(pg.w, pg.h) * .05) * z;
+    c.strokeStyle = 'rgba(61,107,245,.8)'; c.setLineDash([6, 4]); c.lineWidth = 1;
+    c.strokeRect(o.x + m + .5, o.y + m + .5, W - m * 2, H - m * 2);
+  }
+  if (S.showBleed) {
+    const b = 3 / 25.4 * (pg.dpi && pg.unit !== 'px' ? pg.dpi : 300) * z * (pg.unit !== 'px' ? 1 : 96 / 300);
+    c.strokeStyle = 'rgba(230,40,90,.85)'; c.setLineDash([3, 3]); c.lineWidth = 1;
+    c.strokeRect(o.x + b + .5, o.y + b + .5, W - b * 2, H - b * 2);
+    c.setLineDash([]);
+    c.font = '11px ' + UI_FONT; c.fillStyle = 'rgba(230,40,90,.9)'; c.textBaseline = 'top'; c.textAlign = 'left';
+    c.fillText('出血線（裁切）', o.x + b + 4, o.y + b + 3);
+  }
+  if (S.safeZone) {
+    const zdef = safeZones()[S.safeZone];
+    if (zdef) for (const R of zdef.rects) {
+      const x = o.x + R.x * W, y = o.y + R.y * H, w = R.w * W, hh = R.h * H;
+      c.fillStyle = 'rgba(255,60,90,.16)'; c.fillRect(x, y, w, hh);
+      c.strokeStyle = 'rgba(255,60,90,.8)'; c.setLineDash([4, 3]); c.strokeRect(x + .5, y + .5, w, hh); c.setLineDash([]);
+      c.font = '600 11px ' + UI_FONT; c.fillStyle = 'rgba(200,20,60,.95)'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(R.label || '', x + w / 2, y + hh / 2);
+    }
+  }
+  const g = pg.guides || { x: [], y: [] };
+  c.strokeStyle = USER_GUIDE; c.lineWidth = 1; c.setLineDash([]);
+  for (const gx of g.x) { const X = Math.round(o.x + gx * z) + .5; c.beginPath(); c.moveTo(X, Math.max(0, o.y - 2000)); c.lineTo(X, o.y + H + 2000); c.stroke(); }
+  for (const gy of g.y) { const Y = Math.round(o.y + gy * z) + .5; c.beginPath(); c.moveTo(Math.max(0, o.x - 2000), Y); c.lineTo(o.x + W + 2000, Y); c.stroke(); }
+  c.restore();
+}
+
+function drawRulers() {
+  const c = ctx, pg = cur(), z = S.zoom, o = w2s(0, 0);
+  const unit = pg.unit || 'px', dpi = pg.dpi || 96;
+  const perUnit = unit === 'px' ? 1 : unitToPx(1, unit, dpi);
+  const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+  let step = steps.find(s => s * perUnit * z >= 50) || 5000;
+  c.save();
+  c.fillStyle = '#f7f7fa'; c.fillRect(0, 0, VW, RULER); c.fillRect(0, 0, RULER, VH);
+  c.strokeStyle = '#c9cad3'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(0, RULER + .5); c.lineTo(VW, RULER + .5); c.moveTo(RULER + .5, 0); c.lineTo(RULER + .5, VH); c.stroke();
+  // 選取範圍
+  const els = selEls();
+  if (els.length) {
+    const b = unionBox(els), a = w2s(b.x, b.y), d = w2s(b.x + b.w, b.y + b.h);
+    c.fillStyle = 'rgba(61,107,245,.22)';
+    c.fillRect(a.x, 0, d.x - a.x, RULER); c.fillRect(0, a.y, RULER, d.y - a.y);
+  }
+  c.fillStyle = '#6b6d7a'; c.font = '10px ' + UI_FONT; c.strokeStyle = '#9fa1ad';
+  const fmt = v => (Math.round(v * 100) / 100).toString();
+  // 上方
+  const vx0 = (RULER - o.x) / z / perUnit, vx1 = (VW - o.x) / z / perUnit;
+  c.textBaseline = 'top'; c.textAlign = 'left';
+  for (let v = Math.floor(vx0 / step) * step; v <= vx1; v += step) {
+    const X = Math.round(o.x + v * perUnit * z) + .5;
+    c.beginPath(); c.moveTo(X, RULER - 8); c.lineTo(X, RULER); c.stroke();
+    c.fillText(fmt(v), X + 2, 2);
+    for (let k = 1; k < 5; k++) { const x2 = Math.round(o.x + (v + step * k / 5) * perUnit * z) + .5; c.beginPath(); c.moveTo(x2, RULER - 4); c.lineTo(x2, RULER); c.stroke(); }
+  }
+  // 左側
+  const vy0 = (RULER - o.y) / z / perUnit, vy1 = (VH - o.y) / z / perUnit;
+  for (let v = Math.floor(vy0 / step) * step; v <= vy1; v += step) {
+    const Y = Math.round(o.y + v * perUnit * z) + .5;
+    c.beginPath(); c.moveTo(RULER - 8, Y); c.lineTo(RULER, Y); c.stroke();
+    c.save(); c.translate(2, Y + 2); c.rotate(Math.PI / 2); c.textBaseline = 'bottom'; c.fillText(fmt(v), 0, 0); c.restore();
+    for (let k = 1; k < 5; k++) { const y2 = Math.round(o.y + (v + step * k / 5) * perUnit * z) + .5; c.beginPath(); c.moveTo(RULER - 4, y2); c.lineTo(RULER, y2); c.stroke(); }
+  }
+  c.fillStyle = '#f7f7fa'; c.fillRect(0, 0, RULER, RULER);
+  c.fillStyle = '#9fa1ad'; c.font = '9px ' + UI_FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(unit, RULER / 2, RULER / 2);
+  c.restore();
+}
+
+function strokePoly(pts, color, lw, dash, close = true) {
   const c = ctx;
-  c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.closePath();
+  c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); if (close) c.closePath();
   c.strokeStyle = color; c.lineWidth = lw; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]);
 }
 
 const DIRS = { nw: [-1, -1], n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0] };
 function handleSet(e) {
-  if (e.type === 'text') return ['nw', 'ne', 'se', 'sw', 'w', 'e', 'rot'];
-  if (e.type === 'line') return ['w', 'e', 'rot'];
+  if (e.type === 'text') return e.vertical ? ['nw', 'ne', 'se', 'sw', 'n', 's', 'rot'] : (e.curve && Math.abs(e.curve) >= 1 ? ['nw', 'ne', 'se', 'sw', 'rot'] : ['nw', 'ne', 'se', 'sw', 'w', 'e', 'rot']);
+  if (e.type === 'table') return ['nw', 'ne', 'se', 'sw', 'w', 'e', 'rot'];
+  if (e.type === 'qr') return ['nw', 'ne', 'se', 'sw', 'rot'];
   return ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rot'];
 }
 /** 目前選取的控制點（螢幕座標） */
 function getHandles() {
   const els = selEls();
-  if (!els.length || S.editingText || S.cropping || els.some(e => e.locked)) return [];
-  let cx, cy, w, hh, rot, ids, isLine = false;
+  if (!els.length || S.editingText || S.cropping || S.tableEdit || S.tool || els.some(isPosLocked)) return [];
+  if (els.length === 1 && els[0].type === 'line') {
+    const e = els[0], L = lineEnds(e), out = [];
+    const a = w2s(L.x1, L.y1), b = w2s(L.x2, L.y2);
+    out.push({ id: 'p1', x: a.x, y: a.y, kind: 'end' }, { id: 'p2', x: b.x, y: b.y, kind: 'end' });
+    if (e.lineType === 'curved' || e.lineType === 'elbow') { const m = lineMid(e), s = w2s(m.x, m.y); out.push({ id: 'mid', x: s.x, y: s.y, kind: 'mid' }); }
+    return out;
+  }
+  let cx, cy, w, hh, rot, ids;
   if (els.length === 1) {
     const e = els[0];
-    cx = e.x + e.w / 2; cy = e.y + e.h / 2; w = e.w; hh = e.h; rot = (e.rot || 0) * D2R; ids = handleSet(e); isLine = e.type === 'line';
+    cx = e.x + e.w / 2; cy = e.y + e.h / 2; w = e.w; hh = e.h; rot = (e.rot || 0) * D2R; ids = handleSet(e);
   } else {
     const b = unionBox(els);
     cx = b.x + b.w / 2; cy = b.y + b.h / 2; w = b.w; hh = b.h; rot = 0; ids = ['nw', 'ne', 'se', 'sw', 'rot'];
@@ -284,13 +323,11 @@ function getHandles() {
   const sw = w * S.zoom, sh = hh * S.zoom, out = [];
   for (const id of ids) {
     let lx, ly;
-    if (id === 'rot') { lx = 0; ly = hh / 2 + Math.max(30, 20 + (isLine ? 10 : 0)) / S.zoom; }
+    if (id === 'rot') { lx = 0; ly = hh / 2 + 30 / S.zoom; }
     else {
       const [dx, dy] = DIRS[id];
-      if (!isLine) {
-        if (dy === 0 && dx !== 0 && sh < 34 && els[0].type !== 'text') continue;
-        if (dx === 0 && sw < 34) continue;
-      }
+      if (dy === 0 && dx !== 0 && sh < 34 && els[0].type !== 'text') continue;
+      if (dx === 0 && sw < 34) continue;
       lx = dx * w / 2; ly = dy * hh / 2;
     }
     const p = rotPt(lx, ly, rot);
@@ -305,8 +342,10 @@ function drawHandle(hd) {
   c.save();
   c.shadowColor = 'rgba(0,0,0,.25)'; c.shadowBlur = 4; c.shadowOffsetY = 1;
   c.fillStyle = '#fff'; c.strokeStyle = '#d4d4dc'; c.lineWidth = 1;
-  if (hd.kind === 'corner') {
-    c.beginPath(); c.arc(hd.x, hd.y, 6.5, 0, Math.PI * 2); c.fill(); noShadow(c); c.stroke();
+  if (hd.kind === 'corner' || hd.kind === 'end') {
+    c.beginPath(); c.arc(hd.x, hd.y, hd.kind === 'end' ? 7.5 : 6.5, 0, Math.PI * 2); c.fill(); noShadow(c); c.stroke();
+  } else if (hd.kind === 'mid') {
+    c.beginPath(); c.arc(hd.x, hd.y, 6, 0, Math.PI * 2); c.fillStyle = ACCENT; c.fill(); noShadow(c); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
   } else if (hd.kind === 'side') {
     c.translate(hd.x, hd.y); c.rotate(hd.rot);
     const vertical = DIRS[hd.id][0] !== 0;
@@ -322,26 +361,39 @@ function drawHandle(hd) {
   }
   c.restore();
 }
+function outlineEl(e, color, lw, dash) {
+  if (e.type === 'line') { strokePoly(lineSample(e).map(p => w2s(p.x, p.y)), color, lw, dash, false); return; }
+  strokePoly(elCorners(e).map(p => w2s(p.x, p.y)), color, lw, dash);
+}
 
 function drawOverlay() {
   const c = ctx;
   if (S.cropping) drawCropOverlay();
-  // 滑過的外框
-  if (S.hover && !S.sel.includes(S.hover) && !(typeof drag !== 'undefined' && drag)) {
+  const dragging = typeof drag !== 'undefined' && drag;
+  if (S.hover && !S.sel.includes(S.hover) && !dragging) {
     const e = getEl(S.hover);
-    if (e && !e.hidden) strokePoly(elCorners(e).map(p => w2s(p.x, p.y)), ACCENT, 1.5);
+    if (e && !e.hidden) outlineEl(e, ACCENT, 1.5);
+  }
+  if (S.enteredGroup) {
+    const mem = cur().els.filter(e => e.group === S.enteredGroup);
+    if (mem.length) { const b = unionBox(mem); strokePoly([w2s(b.x, b.y), w2s(b.x + b.w, b.y), w2s(b.x + b.w, b.y + b.h), w2s(b.x, b.y + b.h)], ACCENT, 1, [3, 3]); }
   }
   const els = selEls();
-  const moving = typeof drag !== 'undefined' && drag && drag.mode === 'move' && drag.moved;
-  els.forEach(e => strokePoly(elCorners(e).map(p => w2s(p.x, p.y)), ACCENT, els.length > 1 ? 1 : 2));
+  const moving = dragging && drag.mode === 'move' && drag.moved;
+  els.forEach(e => outlineEl(e, ACCENT, els.length > 1 ? 1 : 2));
   if (els.length > 1 && !moving) {
     const b = unionBox(els);
     strokePoly([w2s(b.x, b.y), w2s(b.x + b.w, b.y), w2s(b.x + b.w, b.y + b.h), w2s(b.x, b.y + b.h)], ACCENT, 1.5, [5, 4]);
   }
-  if (els.length && els.some(e => e.locked)) {
+  if (els.length && els.some(isPosLocked) && !S.tableEdit) {
     const b = unionBox(els), p = w2s(b.x + b.w, b.y);
     c.fillStyle = '#fff'; c.beginPath(); c.roundRect(p.x - 12, p.y - 30, 24, 22, 6); c.fill();
-    c.font = '13px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('🔒', p.x, p.y - 19);
+    c.font = '13px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(els.some(e => e.locked === true) || cur().locked ? '🔒' : '📌', p.x, p.y - 19);
+  }
+  if (S.tableEdit) drawTableEditOverlay();
+  if (S.gridEdit) {
+    const e = getEl(S.gridEdit.id);
+    if (e) { const R = gridCellRects(e)[S.gridEdit.i]; if (R) strokeLocalRect(e, R, ACCENT, 2); }
   }
   if (!moving) getHandles().forEach(drawHandle);
 
@@ -350,26 +402,77 @@ function drawOverlay() {
     c.strokeStyle = GUIDE; c.lineWidth = 1;
     for (const g of S.guides) {
       c.beginPath();
-      if (g.x != null) { const a = w2s(g.x, g.y1 ?? 0), b = w2s(g.x, g.y2 ?? S.doc.h); c.moveTo(Math.round(a.x) + .5, a.y); c.lineTo(Math.round(b.x) + .5, b.y); }
-      else { const a = w2s(g.x1 ?? 0, g.y), b = w2s(g.x2 ?? S.doc.w, g.y); c.moveTo(a.x, Math.round(a.y) + .5); c.lineTo(b.x, Math.round(b.y) + .5); }
+      if (g.x != null) { const a = w2s(g.x, g.y1 ?? 0), b = w2s(g.x, g.y2 ?? pageH()); c.moveTo(Math.round(a.x) + .5, a.y); c.lineTo(Math.round(b.x) + .5, b.y); }
+      else { const a = w2s(g.x1 ?? 0, g.y), b = w2s(g.x2 ?? pageW(), g.y); c.moveTo(a.x, Math.round(a.y) + .5); c.lineTo(b.x, Math.round(b.y) + .5); }
       c.stroke();
     }
+  }
+  // 等距提示
+  if (S.spacing && S.spacing.length) {
+    c.strokeStyle = GUIDE; c.fillStyle = GUIDE; c.lineWidth = 1;
+    c.font = '600 11px ' + UI_FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (const sp of S.spacing) {
+      const a = w2s(sp.x1, sp.y1), b = w2s(sp.x2, sp.y2);
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+      const hor = Math.abs(b.x - a.x) > Math.abs(b.y - a.y);
+      c.beginPath();
+      if (hor) { c.moveTo(a.x, a.y - 4); c.lineTo(a.x, a.y + 4); c.moveTo(b.x, b.y - 4); c.lineTo(b.x, b.y + 4); }
+      else { c.moveTo(a.x - 4, a.y); c.lineTo(a.x + 4, a.y); c.moveTo(b.x - 4, b.y); c.lineTo(b.x + 4, b.y); }
+      c.stroke();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, t = String(Math.round(sp.d));
+      const tw = c.measureText(t).width + 8;
+      c.fillStyle = GUIDE; c.beginPath(); c.roundRect(mx - tw / 2, my - 8, tw, 16, 4); c.fill();
+      c.fillStyle = '#fff'; c.fillText(t, mx, my + .5); c.fillStyle = GUIDE;
+    }
+  }
+  // 手繪中
+  if (S.drawing) {
+    const d = S.drawing, o = w2s(0, 0);
+    c.save(); c.translate(o.x, o.y); c.scale(S.zoom, S.zoom);
+    c.strokeStyle = d.color; c.lineWidth = d.width; c.lineCap = 'round'; c.lineJoin = 'round';
+    if (d.mode === 'highlighter') c.globalAlpha = .45;
+    if (d.mode === 'eraser') { c.strokeStyle = 'rgba(120,120,140,.5)'; }
+    c.beginPath(); d.pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke();
+    c.restore();
   }
   // 框選
   if (S.marquee) {
     const m = S.marquee;
-    c.fillStyle = 'rgba(139,92,246,.08)'; c.strokeStyle = ACCENT; c.lineWidth = 1;
+    c.fillStyle = 'rgba(61,107,245,.08)'; c.strokeStyle = ACCENT; c.lineWidth = 1;
     c.fillRect(m.x, m.y, m.w, m.h); c.strokeRect(m.x + .5, m.y + .5, m.w, m.h);
+  }
+  // 拖出中的參考線
+  if (S.guideDrag) {
+    const g = S.guideDrag; c.strokeStyle = USER_GUIDE; c.setLineDash([4, 3]); c.beginPath();
+    if (g.axis === 'x') { c.moveTo(g.s + .5, 0); c.lineTo(g.s + .5, VH); } else { c.moveTo(0, g.s + .5); c.lineTo(VW, g.s + .5); }
+    c.stroke(); c.setLineDash([]);
   }
   // 提示
   if (S.tip) {
-    c.font = '600 12px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    c.font = '600 12px ' + UI_FONT;
     const tw = c.measureText(S.tip.text).width + 16;
     c.fillStyle = 'rgba(20,20,30,.88)';
     c.beginPath(); c.roundRect(S.tip.x - tw / 2, S.tip.y, tw, 24, 12); c.fill();
     c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(S.tip.text, S.tip.x, S.tip.y + 12.5);
   }
+}
+/** 元素內的矩形（相對中心）畫成螢幕框 */
+function strokeLocalRect(e, R, color, lw, fill) {
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2, a = (e.rot || 0) * D2R;
+  const pts = [[R.x, R.y], [R.x + R.w, R.y], [R.x + R.w, R.y + R.h], [R.x, R.y + R.h]].map(([x, y]) => { const p = rotPt(x, y, a); return w2s(cx + p.x, cy + p.y); });
+  if (fill) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+  strokePoly(pts, color, lw);
+}
+function drawTableEditOverlay() {
+  const te = S.tableEdit, e = getEl(te.id); if (!e) return;
+  const g = tableGeom(e);
+  const r1 = Math.min(te.r, te.r2 ?? te.r), r2 = Math.max(te.r, te.r2 ?? te.r), c1 = Math.min(te.c, te.c2 ?? te.c), c2 = Math.max(te.c, te.c2 ?? te.c);
+  const R = { x: g.xs[c1] - e.w / 2, y: g.ys[r1] - e.h / 2, w: g.xs[c2 + 1] - g.xs[c1], h: g.ys[r2 + 1] - g.ys[r1] };
+  const cell = e.cells[r1][c1];
+  if (r1 === r2 && c1 === c2 && (cell.rs > 1 || cell.cs > 1)) { const cr = cellRect(e, g, r1, c1); R.w = cr.w; R.h = cr.h; }
+  strokeLocalRect(e, { x: -e.w / 2, y: -e.h / 2, w: e.w, h: e.h }, ACCENT, 1);
+  strokeLocalRect(e, R, ACCENT, 2, 'rgba(61,107,245,.08)');
 }
 
 function cropGeom(e) {
@@ -387,19 +490,21 @@ function drawCropOverlay() {
   c.translate(o.x, o.y); c.scale(S.zoom, S.zoom);
   c.translate(e.x + e.w / 2, e.y + e.h / 2); c.rotate((e.rot || 0) * D2R);
   c.globalAlpha = 0.4;
-  if (e.flipX || e.flipY) c.scale(e.flipX ? -1 : 1, e.flipY ? -1 : 1);
-  const fx = g.fx, fy = g.fy;   // 翻轉座標系中與 drawEl 相同
-  c.drawImage(g.img, fx, fy, g.fw, g.fh);
+  applyFlip(c, e);
+  if (e.cropRot) {
+    const a = e.cropRot * D2R, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a));
+    const f = Math.max((e.w * ca + e.h * sa) / e.w, (e.w * sa + e.h * ca) / e.h);
+    c.rotate(a); c.scale(f, f);
+  }
+  c.drawImage(g.img, g.fx, g.fy, g.fw, g.fh);
   c.globalAlpha = 1;
   c.strokeStyle = '#fff'; c.lineWidth = 1 / S.zoom; c.setLineDash([4 / S.zoom, 4 / S.zoom]);
-  c.strokeRect(fx, fy, g.fw, g.fh);
+  c.strokeRect(g.fx, g.fy, g.fw, g.fh);
   c.setLineDash([]);
   c.restore();
-  // 再畫一次元素本體在最上層
   c.save(); c.translate(o.x, o.y); c.scale(S.zoom, S.zoom);
   drawEl(c, e, S.zoom * DPR);
   c.restore();
-  // 三分線
   const P = elCorners(e).map(p => w2s(p.x, p.y));
   const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
   c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 1;
@@ -410,20 +515,24 @@ function drawCropOverlay() {
     c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
   }
   strokePoly(P, ACCENT, 2);
+  // 裁切框角落把手
+  for (const p of P) { c.fillStyle = '#fff'; c.strokeStyle = ACCENT; c.lineWidth = 2; c.beginPath(); c.arc(p.x, p.y, 6, 0, Math.PI * 2); c.fill(); c.stroke(); }
 }
 
 /* ---------- 離屏輸出 ---------- */
 function renderPageToCanvas(pi, scale = 1, opts = {}) {
-  const W = Math.max(1, Math.round(S.doc.w * scale)), H = Math.max(1, Math.round(S.doc.h * scale));
+  const pg = S.doc.pages[pi];
+  const W = Math.max(1, Math.round(pg.w * scale)), H = Math.max(1, Math.round(pg.h * scale));
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.scale(W / S.doc.w, H / S.doc.h);
-  renderPage(g, S.doc.pages[pi], scale, opts);
+  g.scale(W / pg.w, H / pg.h);
+  renderPage(g, pi, scale, opts);
   return c;
 }
-function makeThumb(maxW) {
+function makeThumb(maxW, pi = 0) {
   try {
-    const s = Math.min(maxW / S.doc.w, maxW / S.doc.h);
-    return renderPageToCanvas(0, s).toDataURL('image/jpeg', 0.75);
+    const pg = S.doc.pages[pi];
+    const s = Math.min(maxW / pg.w, maxW / pg.h);
+    return renderPageToCanvas(pi, s).toDataURL('image/jpeg', 0.75);
   } catch (err) { return ''; }
 }
