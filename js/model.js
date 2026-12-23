@@ -138,7 +138,7 @@ function pagesLayout() {
   if (key === _layoutCacheKey && _layout) return _layout;
   const maxW = Math.max(...S.doc.pages.map(p => p.w));
   const maxH = Math.max(...S.doc.pages.map(p => p.h));
-  const gap = Math.round(maxH * 0.05 + 56);
+  const gap = Math.round(maxH * 0.06 + 72);
   let y = 0;
   const o = S.doc.pages.map(p => { const r = { x: (maxW - p.w) / 2, y }; y += p.h + gap; return r; });
   _layout = { o, maxW, total: y - gap, gap }; _layoutCacheKey = key;

@@ -22,6 +22,7 @@ function deletePage(i = S.page) {
   S.page = clamp(S.page >= i ? S.page - 1 : S.page, 0, S.doc.pages.length - 1); S.sel = [];
   commit(); scrollToPage(S.page); onSelChanged();
   if (S.view === 'grid') renderGridView();
+  toast(`已刪除第 ${i + 1} 頁（Ctrl+Z 可復原）`);
 }
 function movePage(i, to) {
   if (to < 0 || to >= S.doc.pages.length || to === i) return;
@@ -62,7 +63,8 @@ function scaleElement(e, s, ox, oy) {
 function rotatePageOrientation() { const p = cur(); resizePage(S.page, p.h, p.w, true); }
 
 /* ---------- 底部列 ---------- */
-let stripOpen = localStorage.getItem('qh-strip') === '1';
+let stripOpen = localStorage.getItem('qh-strip') !== '0';
+function setStripOpen(v) { stripOpen = v; localStorage.setItem('qh-strip', v ? '1' : '0'); renderBottombar(); setTimeout(resizeCanvas, 0); }
 function renderBottombar() {
   if (!S.doc) return;
   const bar = $('#bottombar');
@@ -76,16 +78,14 @@ function renderBottombar() {
   slider.style.setProperty('--p', ((clamp(z, 5, 400) - 5) / 395 * 100) + '%');
   slider.addEventListener('input', () => zoomAt(+slider.value / 100));
   bar.append(
-    h('button', { class: 'bb-btn' + (stripOpen ? ' on' : ''), html: icon('pages', 18) + '<span>頁面</span>', onclick: () => { stripOpen = !stripOpen; localStorage.setItem('qh-strip', stripOpen ? '1' : '0'); renderBottombar(); setTimeout(resizeCanvas, 0); } }),
-    h('button', { class: 'bb-btn', 'data-tip': '新增頁面 (Ctrl+Enter)', html: icon('pageAdd', 18), onclick: () => addPage() }),
     h('div', { class: 'bb-grow' }),
-    h('button', { class: 'bb-btn', 'data-tip': '縮放選項', html: icon('fit', 18), onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.top - 200, [
+    h('button', { class: 'bb-btn', 'data-tip': '縮放選項', html: icon('fit', 18), onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.top - 230, [
       { label: '符合畫面', key: 'Ctrl+Alt+0', fn: () => fitView('fit') }, { label: '填滿畫面', fn: () => fitView('fill') }, { label: '實際大小 100%', key: 'Ctrl+0', fn: () => fitView('actual') },
       '-', ...[25, 50, 75, 150, 200, 300].map(v => ({ label: v + '%', fn: () => zoomAt(v / 100) }))]); } }),
     slider, pct,
     h('span', { class: 'bb-sep' }),
-    h('button', { class: 'bb-btn', 'data-tip': '頁面', onclick: () => promptModal('跳到第幾頁？', String(S.page + 1), v => { const n2 = parseInt(v); if (n2 >= 1 && n2 <= S.doc.pages.length) setPageScroll(n2 - 1); }) }, `${S.page + 1} / ${n}`),
-    h('button', { class: 'bb-btn' + (S.view === 'grid' ? ' on' : ''), 'data-tip': '頁面總覽', html: icon('grid', 18), onclick: toggleGridView }),
+    h('button', { class: 'bb-btn bb-pages' + (stripOpen && S.view !== 'grid' ? ' on' : ''), 'data-tip': stripOpen ? '收合頁面縮圖' : '展開頁面縮圖', html: icon('pages', 18) + `<span>頁面 ${S.page + 1} / ${n}</span>`, onclick: () => { if (S.view === 'grid') { toggleGridView(); setStripOpen(true); } else setStripOpen(!stripOpen); } }),
+    h('button', { class: 'bb-btn' + (S.view === 'grid' ? ' on' : ''), 'data-tip': '格狀總覽', html: icon('grid', 18), onclick: toggleGridView }),
     h('button', { class: 'bb-btn', 'data-tip': '全螢幕播放 (Ctrl+Alt+P)', html: icon('fullscreen', 18), onclick: () => startPresent() }));
   renderStrip();
 }
@@ -110,40 +110,66 @@ function pageThumb(i, max = 160) {
 }
 let stripDrag = null;
 const renderStripSoon = debounce(() => renderStrip(), 500);
+function clearDropMarks(strip) { $$('.strip-page', strip).forEach(c => c.classList.toggle('drop-l', false) || c.classList.toggle('drop-r', false)); }
 function renderStrip() {
   let strip = $('#strip');
-  if (!stripOpen) { if (strip) { strip.remove(); setTimeout(resizeCanvas, 0); } return; }
-  if (!strip) { strip = h('div', { id: 'strip' }); $('#stage').insertBefore(strip, $('#bottombar')); setTimeout(resizeCanvas, 0); }
+  if (!stripOpen || S.view === 'grid') { if (strip) { strip.parentNode.removeChild(strip); setTimeout(resizeCanvas, 0); } return; }
+  if (!strip) {
+    strip = h('div', { id: 'strip', tabindex: '-1' });
+    strip.addEventListener('dragover', ev => ev.preventDefault());
+    $('#stage').insertBefore(strip, $('#bottombar')); setTimeout(resizeCanvas, 0);
+  }
+  const sl = strip.scrollLeft;
   strip.innerHTML = '';
+  const n = S.doc.pages.length;
   S.doc.pages.forEach((p, i) => {
-    const card = h('div', { class: 'strip-page' + (i === S.page ? ' on' : '') + (p.hidden ? ' hidden' : ''), draggable: true },
-      h('img', { src: pageThumb(i, 120) }),
+    const more = h('button', { class: 'sp-more', 'data-tip': '頁面選項', html: icon('more', 16) });
+    more.addEventListener('click', ev => { ev.stopPropagation(); const r = more.getBoundingClientRect(); S.stripFocus = true; if (S.page !== i) setPage(i); showMenu(r.left, r.top, pageMenuItems(i)); const m = $('#menu-root .ctxmenu'); if (m) m.style.top = Math.max(4, r.top - m.offsetHeight - 6) + 'px'; });
+    const card = h('div', { class: 'strip-page' + (i === S.page ? ' on' : '') + (i === S.page && S.stripFocus ? ' focus' : '') + (p.hidden ? ' hidden' : ''), draggable: true, 'data-tip': p.title || `第 ${i + 1} 頁` },
+      h('div', { class: 'sp-img' }, h('img', { src: pageThumb(i, 120), draggable: false })),
       h('span', { class: 'sp-num' }, String(i + 1)),
       p.hidden ? h('span', { class: 'sp-flag', html: icon('eyeoff', 12) }) : null,
-      p.locked ? h('span', { class: 'sp-flag l', html: icon('lock', 12) }) : null);
-    card.addEventListener('click', () => { setPage(i); scrollToPage(i); renderStrip(); });
-    card.addEventListener('contextmenu', ev => { ev.preventDefault(); showMenu(ev.clientX, ev.clientY, pageMenuItems(i)); });
-    card.addEventListener('dragstart', ev => { stripDrag = i; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', ''); });
-    card.addEventListener('dragover', ev => { ev.preventDefault(); card.classList.add('drop'); });
-    card.addEventListener('dragleave', () => card.classList.remove('drop'));
-    card.addEventListener('drop', ev => { ev.preventDefault(); card.classList.remove('drop'); if (stripDrag != null) movePage(stripDrag, i); stripDrag = null; });
+      p.locked ? h('span', { class: 'sp-flag l', html: icon('lock', 12) }) : null,
+      more);
+    card.addEventListener('click', () => { S.stripFocus = true; if (S.page !== i) setPage(i); scrollToPage(i); renderStrip(); });
+    card.addEventListener('contextmenu', ev => { ev.preventDefault(); S.stripFocus = true; if (S.page !== i) setPage(i); renderStrip(); showMenu(ev.clientX, ev.clientY, pageMenuItems(i)); });
+    card.addEventListener('dragstart', ev => { stripDrag = i; card.classList.add('dragging'); ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', ''); });
+    card.addEventListener('dragend', () => { card.classList.toggle('dragging', false); clearDropMarks(strip); });
+    card.addEventListener('dragover', ev => {
+      if (stripDrag == null) return;
+      ev.preventDefault();
+      const r = card.getBoundingClientRect(), right = ev.clientX > r.left + r.width / 2;
+      clearDropMarks(strip);
+      card.classList.add(right ? 'drop-r' : 'drop-l');
+    });
+    card.addEventListener('drop', ev => {
+      ev.preventDefault();
+      if (stripDrag == null) return;
+      const r = card.getBoundingClientRect(), right = ev.clientX > r.left + r.width / 2;
+      let to = i + (right ? 1 : 0);
+      if (stripDrag < to) to--;
+      const from = stripDrag; stripDrag = null;
+      if (to !== from) movePage(from, to); else renderStrip();
+    });
     strip.append(card);
   });
-  strip.append(h('button', { class: 'strip-add', 'data-tip': '新增頁面', html: icon('plus', 20), onclick: () => addPage(S.doc.pages.length - 1) }));
+  strip.append(h('button', { class: 'strip-add', 'data-tip': '新增頁面 (Ctrl+Enter)', html: icon('plus', 22), onclick: () => addPage(n - 1) }));
+  strip.scrollLeft = sl;
   const on = $('.strip-page.on', strip); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function pageMenuItems(i) {
-  const p = S.doc.pages[i];
+  const p = S.doc.pages[i], n = S.doc.pages.length;
   return [
-    { label: '重新命名…', icon: 'text', fn: () => renamePage(i) },
-    { label: '在後面新增頁面', icon: 'pageAdd', fn: () => addPage(i) },
-    { label: '複製頁面', icon: 'copy', fn: () => duplicatePage(i) },
-    { label: '上移', icon: 'up', fn: () => movePage(i, i - 1), disabled: i === 0 },
-    { label: '下移', icon: 'dn', fn: () => movePage(i, i + 1), disabled: i === S.doc.pages.length - 1 },
+    { label: '複製頁面', icon: 'copy', key: 'Ctrl+D', fn: () => duplicatePage(i) },
+    { label: '刪除頁面', icon: 'trash', key: 'Delete', fn: () => deletePage(i), disabled: n < 2 },
+    { label: p.hidden ? '顯示頁面' : '隱藏頁面（下載時不輸出）', icon: p.hidden ? 'eye' : 'eyeoff', fn: () => togglePageHidden(i) },
+    { label: p.locked ? '解除鎖定頁面' : '鎖定頁面', icon: p.locked ? 'unlock' : 'lock', fn: () => togglePageLock(i) },
     '-',
-    { label: p.hidden ? '顯示頁面' : '隱藏頁面（不輸出）', icon: p.hidden ? 'eye' : 'eyeoff', fn: () => togglePageHidden(i) },
-    { label: p.locked ? '解除鎖定' : '鎖定頁面', icon: p.locked ? 'unlock' : 'lock', fn: () => togglePageLock(i) },
-    { label: '刪除頁面', icon: 'trash', fn: () => deletePage(i), disabled: S.doc.pages.length < 2 },
+    { label: '在後面新增空白頁', icon: 'pageAdd', key: 'Ctrl+Enter', fn: () => addPage(i) },
+    { label: '上移', icon: 'up', fn: () => movePage(i, i - 1), disabled: i === 0 },
+    { label: '下移', icon: 'dn', fn: () => movePage(i, i + 1), disabled: i === n - 1 },
+    '-',
+    { label: '重新命名…', icon: 'text', fn: () => renamePage(i) },
   ];
 }
 
@@ -153,6 +179,7 @@ function toggleGridView() {
   S.view = S.view === 'grid' ? 'scroll' : 'grid';
   if (S.view === 'grid') { setSel([]); renderGridView(); }
   else { const g = $('#gridview'); if (g) g.remove(); cv.style.display = ''; scrollToPage(S.page); requestRender(); }
+  positionPageHeads();
   renderBottombar();
 }
 let gridDrag = null;
@@ -169,7 +196,7 @@ function renderGridView() {
       h('div', { class: 'gv-foot' }, h('span', { class: 'gv-num' }, String(i + 1)), title,
         p.hidden ? h('span', { html: icon('eyeoff', 14) }) : null, p.locked ? h('span', { html: icon('lock', 14) }) : null,
         h('button', { class: 'cb-btn icon sm', html: icon('more', 16), onclick: ev => { ev.stopPropagation(); showMenu(ev.clientX, ev.clientY, pageMenuItems(i)); } })));
-    card.addEventListener('click', () => { S.page = i; renderGridView(); renderBottombar(); });
+    card.addEventListener('click', () => { S.page = i; S.stripFocus = true; renderGridView(); renderBottombar(); });
     card.addEventListener('dblclick', () => { S.page = i; toggleGridView(); });
     card.addEventListener('contextmenu', ev => { ev.preventDefault(); showMenu(ev.clientX, ev.clientY, pageMenuItems(i)); });
     card.addEventListener('dragstart', ev => { gridDrag = i; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', ''); card.classList.add('dragging'); });
@@ -216,4 +243,74 @@ function startPresent(from = S.page) {
   root.requestFullscreen ? root.requestFullscreen().then(show).catch(show) : show();
   window.addEventListener('resize', function rs() { if (!root.isConnected) { window.removeEventListener('resize', rs); return; } show(); });
   show();
+}
+
+/* ---------- 捲動檢視：每頁頁首、最下方「新增頁面」 ---------- */
+let pageHeadKey = '';
+function pageLayer() {
+  let L = $('#page-layer');
+  if (!L) {
+    L = h('div', { id: 'page-layer' });
+    // 滾輪事件轉給畫布，頁首上也能捲動／縮放
+    L.addEventListener('wheel', ev => { ev.preventDefault(); cv.dispatchEvent(new WheelEvent('wheel', ev)); }, { passive: false });
+    $('#viewport').append(L);
+  }
+  return L;
+}
+function buildPageHeads(L) {
+  L.innerHTML = '';
+  const n = S.doc.pages.length;
+  S.doc.pages.forEach((p, i) => {
+    const title = h('input', { class: 'ph-title', value: p.title || '', placeholder: '加頁面標題', spellcheck: false, 'data-tip': '點一下改頁面標題（也會當作下載檔名）' });
+    title.addEventListener('focus', () => { if (S.page !== i) setPage(i); title.select(); });
+    title.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') title.blur(); if (ev.key === 'Escape') { title.value = p.title || ''; title.blur(); } });
+    title.addEventListener('blur', () => { const v = title.value.trim(); if (v !== (p.title || '')) { p.title = v; commit(); } });
+    const b = (ic, tip, fn, opts = {}) => h('button', { class: 'ph-btn' + (opts.on ? ' on' : ''), 'data-tip': tip, disabled: opts.disabled, html: icon(ic, 16), onclick: ev => { ev.stopPropagation(); fn(); } });
+    const head = h('div', { class: 'page-head', 'data-i': i },
+      h('span', { class: 'ph-num' }, `第 ${i + 1} 頁`), h('span', { class: 'ph-dash' }, '–'), title,
+      p.hidden ? h('span', { class: 'ph-flag', html: icon('eyeoff', 14), 'data-tip': '此頁已隱藏，下載時不會輸出' }) : null,
+      p.locked ? h('span', { class: 'ph-flag', html: icon('lock', 14), 'data-tip': '此頁已鎖定' }) : null,
+      h('span', { class: 'ph-grow' }),
+      h('span', { class: 'ph-tools' },
+        b('up', '上移頁面', () => movePage(i, i - 1), { disabled: i === 0 }),
+        b('dn', '下移頁面', () => movePage(i, i + 1), { disabled: i === n - 1 }),
+        b(p.hidden ? 'eyeoff' : 'eye', p.hidden ? '顯示頁面' : '隱藏頁面（下載時不輸出）', () => togglePageHidden(i), { on: p.hidden }),
+        b(p.locked ? 'lock' : 'unlock', p.locked ? '解除鎖定頁面' : '鎖定頁面', () => togglePageLock(i), { on: p.locked }),
+        b('copy', '複製頁面', () => duplicatePage(i)),
+        b('trash', '刪除頁面', () => deletePage(i), { disabled: n < 2 }),
+        b('pageAdd', '在後面新增頁面', () => addPage(i))));
+    head.addEventListener('mousedown', ev => { if (ev.target === head || ev.target.classList.contains('ph-num') || ev.target.classList.contains('ph-grow')) { if (S.page !== i) setPage(i); } });
+    head.addEventListener('contextmenu', ev => { ev.preventDefault(); showMenu(ev.clientX, ev.clientY, pageMenuItems(i)); });
+    L.append(head);
+  });
+  L.append(h('button', { class: 'page-add-wide', html: icon('plus', 18) + '<span>新增頁面</span>', 'data-tip': '新增頁面 (Ctrl+Enter)', onclick: () => addPage(S.doc.pages.length - 1) }));
+}
+function positionPageHeads() {
+  const L = pageLayer();
+  if (!S.doc || S.view === 'grid') { L.style.display = 'none'; return; }
+  L.style.display = '';
+  const key = S.doc.pages.map(p => [p.id, p.title, p.hidden ? 1 : 0, p.locked ? 1 : 0].join(':')).join('|');
+  const focused = L.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+  if (key !== pageHeadKey && !focused) { pageHeadKey = key; buildPageHeads(L); }
+  const z = S.zoom, heads = L.children;
+  const top0 = S.rulers ? RULER : 0;
+  S.doc.pages.forEach((pg, i) => {
+    const el = heads[i]; if (!el) return;
+    el.classList.toggle('on', i === S.page);
+    const o = pageOrigin(i), sx = S.panX + o.x * z, sy = S.panY + o.y * z, w = Math.max(pg.w * z, 300);
+    const y = sy - 40;
+    if (y > VH || y + 34 < top0 || sx > VW || sx + w < 0) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(y)}px)`;
+    el.style.width = Math.round(w) + 'px';
+  });
+  // 最後一頁下方的寬按鈕
+  const add = heads[S.doc.pages.length];
+  if (add) {
+    const L2 = pagesLayout(), last = S.doc.pages.length - 1, o = pageOrigin(last);
+    const y = S.panY + (o.y + S.doc.pages[last].h) * z + 18, x = S.panX + 0 * z, w = Math.max(L2.maxW * z, 300);
+    const x0 = S.panX + L2.maxW * z / 2 - w / 2;
+    if (y > VH || y + 44 < 0) add.style.display = 'none';
+    else { add.style.display = ''; add.style.transform = `translate(${Math.round(x0)}px, ${Math.round(y)}px)`; add.style.width = Math.round(w) + 'px'; }
+  }
 }

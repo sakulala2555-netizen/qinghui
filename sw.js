@@ -1,6 +1,9 @@
 'use strict';
 /* 輕繪離線支援：程式檔先用快取、背景更新（stale-while-revalidate）；AI 模型由 ai.js 自行快取 */
-const SHELL = 'qh-shell-v2';
+// 同網域下可能同時有正式版（/qinghui/）和預覽版，快取名稱帶上範圍，彼此不會互刪
+const SCOPE = new URL(self.registration.scope).pathname;
+const SHELL = 'qh-shell-v3' + (SCOPE === '/qinghui/' ? '' : '@' + SCOPE);
+const scopeOf = k => k.includes('@') ? k.slice(k.indexOf('@') + 1) : '/qinghui/';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
@@ -20,7 +23,7 @@ self.addEventListener('install', ev => {
 });
 self.addEventListener('activate', ev => {
   ev.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('qh-shell-') && k !== SHELL) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('qh-shell-') && k !== SHELL && scopeOf(k) === SCOPE) await caches.delete(k);
     await self.clients.claim();
   })());
 });

@@ -176,7 +176,8 @@ const w2s = (x, y, pi = S.page) => { const o = pageOrigin(pi); return { x: S.pan
 const UI_FONT = '"Segoe UI", "Microsoft JhengHei", sans-serif';
 
 function draw() {
-  if (!S.doc || S.view === 'grid') return;
+  if (!S.doc) return;
+  if (S.view === 'grid') { positionPageHeads(); return; }
   const c = ctx, z = S.zoom;
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   c.fillStyle = '#ebecf0'; c.fillRect(0, 0, VW, VH);
@@ -184,13 +185,7 @@ function draw() {
   S.doc.pages.forEach((pg, i) => {
     const o = pageOrigin(i), sx = S.panX + o.x * z, sy = S.panY + o.y * z, W = pg.w, H = pg.h;
     if (sy > VH + 40 || sy + H * z < -40 || sx > VW + 40 || sx + W * z < -40) return;
-    // 標題
-    c.font = '600 13px ' + UI_FONT; c.textBaseline = 'bottom'; c.textAlign = 'left';
-    c.fillStyle = i === S.page ? '#2f2f3b' : '#8a8c99';
-    let label = `第 ${i + 1} 頁${pg.title ? ' – ' + pg.title : ''}`;
-    if (pg.hidden) label += '  （已隱藏）';
-    if (pg.locked) label += '  🔒';
-    c.fillText(label, sx, sy - 10);
+    // 頁首（標題與工具）由 positionPageHeads() 以 DOM 疊在畫布上
     c.save();
     c.shadowColor = 'rgba(30,30,60,.14)'; c.shadowBlur = 14; c.shadowOffsetY = 2;
     c.fillStyle = '#fff'; c.fillRect(sx, sy, W * z, H * z);
@@ -202,7 +197,7 @@ function draw() {
     renderPage(c, i, z * DPR, { skipId: S.editingText && !S.editingSub ? S.editingText : null, skipLabel: S.editingSub === 'label' ? S.editingText : null });
     c.restore();
     if (i === S.page && multi) {
-      c.strokeStyle = 'rgba(61,107,245,.35)'; c.lineWidth = 2;
+      c.strokeStyle = 'rgba(61,107,245,.7)'; c.lineWidth = 2;
       c.strokeRect(sx - 1, sy - 1, W * z + 2, H * z + 2);
     }
     if (i === S.page) drawPageAids(i);
@@ -211,6 +206,7 @@ function draw() {
   if (S.rulers) drawRulers();
   if (S.editingText) positionEditor();
   positionFloatbar();
+  positionPageHeads();
 }
 
 /** 邊界、出血、安全區、使用者參考線 */

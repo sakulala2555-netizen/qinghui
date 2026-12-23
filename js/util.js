@@ -14,13 +14,13 @@ function h(tag, attrs, ...children) {
   const n = document.createElement(tag);
   if (attrs) for (const k in attrs) {
     const v = attrs[k];
-    if (v == null || v === false) continue;
+    if (v == null || (v === false && k !== 'draggable')) continue;
     if (k === 'class') n.className = v;
     else if (k === 'style' && typeof v === 'object') Object.assign(n.style, v);
     else if (k === 'html') n.innerHTML = v;
     else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
     else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') n[k] = v;
-    else n.setAttribute(k, v === true ? '' : v);
+    else n.setAttribute(k, v === true ? (k === 'draggable' || k === 'contenteditable' ? 'true' : '') : v);
   }
   for (const c of children.flat(Infinity)) {
     if (c == null || c === false) continue;

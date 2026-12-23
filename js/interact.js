@@ -57,6 +57,7 @@ function guideAt(sp) {
 cv.addEventListener('pointerdown', ev => {
   if (!S.doc) return;
   closeMenu();
+  if (S.stripFocus) { S.stripFocus = false; renderStrip(); }
   if (S.editingText) finishTextEdit();
   const sp = screenPt(ev);
   if (ev.button === 1 || (ev.button === 0 && spaceDown)) {
@@ -816,9 +817,9 @@ function zoomAt(z, sp) {
   clampPan(); updateZoomUI(); requestRender();
 }
 function clampPan() {
-  const L = pagesLayout(), W = L.maxW * S.zoom, T = L.total * S.zoom;
+  const L = pagesLayout(), W = L.maxW * S.zoom, T = L.total * S.zoom + 80;
   S.panX = clamp(S.panX, Math.min(80 - W, VW / 2 - W / 2), Math.max(VW - 80, VW / 2 - W / 2));
-  S.panY = clamp(S.panY, Math.min(80 - T, VH / 2 - T / 2), Math.max(VH - 80, VH / 2 - T / 2));
+  S.panY = clamp(S.panY, Math.min(VH * 0.4 - T, VH / 2 - T / 2), Math.max(VH - 80, VH / 2 - T / 2));
 }
 function fitView(mode = 'fit') {
   if (!S.doc || !VW) return;
@@ -838,8 +839,12 @@ function scrollToPage(i) {
   clampPan(); requestRender();
 }
 function syncPageFromScroll() {
-  if (S.sel.length || S.editingText || S.doc.pages.length < 2) return;
+  if (S.editingText || (drag && drag.mode !== 'pan') || S.doc.pages.length < 2) return;
   const cy = s2w({ x: 0, y: VH / 2 }).y;
+  if (S.sel.length) {   // 有選取時，只在目前頁完全捲出畫面才換頁
+    const o = pageOrigin(S.page), top = S.panY + o.y * S.zoom, bot = top + cur().h * S.zoom;
+    if (bot > 0 && top < VH) return;
+  }
   let best = 0, bd = Infinity;
   S.doc.pages.forEach((p, i) => { const d = Math.abs(pageOrigin(i).y + p.h / 2 - cy); if (d < bd) { bd = d; best = i; } });
   if (best !== S.page) { S.page = best; renderBottombar(); if (S.panel === 'layers') renderPanel(); renderCtxbar(); requestRender(); }
@@ -1267,7 +1272,7 @@ window.addEventListener('keydown', ev => {
   else if (mod && (k === 'y' || (k === 'z' && sh))) redo();
   else if (mod && k === 's') { if (sh) saveProjectAs(); else saveNow(); }
   else if (mod && k === 'o') openProjectFile();
-  else if (mod && k === 'd') duplicateSel();
+  else if (mod && k === 'd') { if (S.sel.length) duplicateSel(); else duplicatePage(); }
   else if (mod && k === 'a') setSel(cur().els.filter(e => !e.hidden && e.locked !== true).map(e => e.id));
   else if (mod && k === 'g') sh ? ungroupSel() : groupSel();
   else if (mod && alt && code === 'KeyC') copyStyle();
@@ -1296,7 +1301,9 @@ window.addEventListener('keydown', ev => {
   else if (alt && (k === 'arrowup' || k === 'arrowdown') && selTexts().length) bumpLineHeight(k === 'arrowup' ? -.1 : .1);
   else if (k === 'delete' || k === 'backspace') {
     if (S.tableEdit) { const e = getEl(S.tableEdit.id); forTableSel(cl => setSpecText(cl.spec, '')); fitTable(e); commit(); requestRender(); }
-    else if (S.sel.length) deleteSel(); else handled = false;
+    else if (S.sel.length) deleteSel();
+    else if (S.stripFocus) deletePage(S.page);
+    else handled = false;
   }
   else if (k === 'escape') {
     if (S.tool) setTool(null);
@@ -1317,6 +1324,9 @@ window.addEventListener('keydown', ev => {
     else if (els.length === 1 && els[0].type === 'table') { S.tableEdit = { id: els[0].id, r: 0, c: 0 }; renderCtxbar(true); requestRender(); }
     else if (els.length && els.every(e => e.group) && !S.enteredGroup) { S.enteredGroup = els[0].group; setSel([els[0].id]); }
     else handled = false;
+  }
+  else if (k.startsWith('arrow') && S.stripFocus && !S.sel.length && !S.tableEdit) {
+    setPageScroll(S.page + (k === 'arrowleft' || k === 'arrowup' ? -1 : 1)); renderStrip();
   }
   else if (k.startsWith('arrow')) {
     if (S.tableEdit && !sh) {
